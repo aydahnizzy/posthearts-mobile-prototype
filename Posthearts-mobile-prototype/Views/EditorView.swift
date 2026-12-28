@@ -1,39 +1,64 @@
 import SwiftUI
+import PhotosUI
 
 struct EditorView: View {
     @Bindable var letter: Letter
-    @Environment(\.dismiss) private var dismiss
+    /// Hides the menu button while the side menu is open.
+    var isMenuOpen: Bool = false
+    var onOpenMenu: () -> Void = {}
+    var onDuplicate: () -> Void = {}
+    var onDelete: () -> Void = {}
 
     @State private var selectedAddOnId: UUID? = nil
     @State private var sheet: SheetKind?
     @State private var showColorPopover: Bool = false
-    @State private var sheetExpanded: Bool = false
+    @State private var showAllTools: Bool = false
+    @State private var confirmsDelete: Bool = false
+    /// The paper to go back to on cancel. Set while choosing a paper.
+    @State private var paperBefore: String?
     @State private var composing: Bool = false
     @State private var sheetProgress: CGFloat = 0
     @State private var isRecordingVoice: Bool = false
     @State private var streamingTranscript: String?
-    @GestureState private var dragOffset: CGFloat = 0
+    /// Photo frame the system photo picker is choosing for.
+    @State private var photoTargetId: UUID?
+    @State private var showPhotoLibrary: Bool = false
+    @State private var opensLibraryNext: Bool = false
+    @State private var pickedPhoto: PhotosPickerItem?
+    @State private var loadingPhotoId: UUID?
+    @State private var photoFailed: Bool = false
     @FocusState private var inputFocused: Bool
+    @Namespace private var attachmentsNamespace
 
-    private let compactSheetHeight: CGFloat = 150
-    private let expandedSheetHeight: CGFloat = 560
     private let popoverSpring: Animation = .spring(response: 0.4, dampingFraction: 0.6)
     private let sheetTransition: Animation = .smooth(duration: 0.4)
 
-    enum SheetKind: String, Identifiable {
-        case font, align, paper, emoji, stickers, photo
-        var id: String { rawValue }
+    enum SheetKind: Hashable, Identifiable {
+        case attachments(AttachmentsSheet.Kind?)
+        case font, align
+        var id: Self { self }
     }
 
-    private var resolvedSheetHeight: CGFloat {
-        let base = sheetExpanded ? expandedSheetHeight : compactSheetHeight
-        let proposed = base - dragOffset
-        return min(max(compactSheetHeight, proposed), expandedSheetHeight)
+    private var showAttachments: Bool {
+        if case .attachments = sheet { true } else { false }
     }
+
+    private var isChoosingPaper: Bool { paperBefore != nil }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            letter.frameColor.color
+            Color(hex: 0x070707)
+                .ignoresSafeArea()
+
+            // The page. It shrinks up to make room for the papers.
+            // A filled shape, not a clipped color: that escapes the drawer's
+            // rounded corners.
+            UnevenRoundedRectangle(
+                bottomLeadingRadius: isChoosingPaper ? 34 : 0,
+                bottomTrailingRadius: isChoosingPaper ? 34 : 0
+            )
+                .fill(letter.frameColor.color)
+                .padding(.bottom, isChoosingPaper ? PaperStrip.height : 0)
                 .ignoresSafeArea()
 
             // White overlay scales with the sheet's openness — it's at full
@@ -47,29 +72,53 @@ struct EditorView: View {
             // the white card + sheet are visible while typing.
             Group {
                 GeometryReader { geo in
-                    VStack(spacing: 0) {
-                        LetterPreview(letter: letter, selectedAddOnId: $selectedAddOnId)
-                            .frame(
-                                width: geo.size.width,
-                                height: geo.size.width / PaperGeometry.aspect
-                            )
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.top, 60)
+                    LetterPreview(
+                        letter: letter,
+                        selectedAddOnId: $selectedAddOnId,
+                        loadingPhotoId: loadingPhotoId,
+                        onPickPhoto: pickPhoto,
+                        // Paper at 67.5% of the screen width.
+                        framePaddingFraction: 0.1625
+                    )
+                        .frame(
+                            width: geo.size.width,
+                            height: geo.size.width / PaperGeometry.aspect
+                        )
+                        .frame(maxHeight: .infinity)
+                        // Nudge up so more of the letter clears the panel.
+                        .offset(y: isChoosingPaper ? -PaperStrip.height / 2 : showAttachments ? -33 : 0)
+                        .animation(.smooth(duration: 0.35), value: showAttachments)
+                        .allowsHitTesting(!isChoosingPaper)
+                }
+                .ignoresSafeArea()
+
+                if showColorPopover || showAttachments {
+                    // Tap anywhere on the letter to close what's open.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            withAnimation(popoverSpring) { showColorPopover = false }
+                            if showAttachments { sheet = nil }
+                        }
                 }
 
-                bottomSheet
-
-                if showColorPopover {
-                    colorPopover
-                        .padding(.bottom, resolvedSheetHeight + 12)
-                        .padding(.horizontal, 20)
-                        .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
-                        .zIndex(1)
+                if isChoosingPaper {
+                    PaperStrip(letter: letter)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else {
+                    bottomBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 VStack(spacing: 0) {
-                    topActionBar
+                    if isChoosingPaper {
+                        paperTopBar.transition(.opacity)
+                    } else {
+                        topActionBar.transition(.opacity)
+                    }
                     Spacer()
                 }
             }
@@ -87,6 +136,10 @@ struct EditorView: View {
         ) {
             composeSheetContent
         }
+        .preference(
+            key: DrawerSwipeDisabledKey.self,
+            value: composing || isRecordingVoice || isChoosingPaper || sheet != nil
+        )
         .onChange(of: composing) { _, isComposing in
             if isComposing {
                 Task { @MainActor in
@@ -109,20 +162,72 @@ struct EditorView: View {
                 }
             }
         }
-        .sheet(item: $sheet) { kind in
+        .sheet(item: $sheet, onDismiss: {
+            // A frame was just added: go straight on to choosing its photo.
+            guard opensLibraryNext else { return }
+            opensLibraryNext = false
+            showPhotoLibrary = true
+        }) { kind in
             switch kind {
+            case .attachments(let page):
+                AttachmentsSheet(
+                    letter: letter,
+                    startingAt: page,
+                    onPickFrame: addPhotoFrame,
+                    onClose: { sheet = nil }
+                )
+                .navigationTransition(.zoom(sourceID: kind, in: attachmentsNamespace))
             case .font:     FontPicker(letter: letter).presentationDetents([.medium, .large])
             case .align:    AlignmentSheet(letter: letter).presentationDetents([.height(220)])
-            case .paper:    PaperPicker(letter: letter).presentationDetents([.medium, .large])
-            case .emoji:    AddOnPicker(letter: letter, initialTab: .emoji).presentationDetents([.medium, .large])
-            case .stickers: AddOnPicker(letter: letter, initialTab: .sticker).presentationDetents([.medium, .large])
-            case .photo:    PhotosPlaceholderSheet().presentationDetents([.medium])
             }
         }
+        .photosPicker(isPresented: $showPhotoLibrary, selection: $pickedPhoto, matching: .images)
+        .onChange(of: pickedPhoto) { _, item in
+            guard let item, let id = photoTargetId else { return }
+            pickedPhoto = nil
+            loadPhoto(item, into: id)
+        }
+        .alert("Couldn't add that photo", isPresented: $photoFailed) {
+        } message: {
+            Text("Check your connection if it's stored in iCloud, or try a different photo.")
+        }
         .sensoryFeedback(.impact(weight: .light), trigger: letter.frameColor)
-        .sensoryFeedback(.impact(weight: .medium), trigger: sheetExpanded)
         .sensoryFeedback(.impact(weight: .light), trigger: composing)
         .sensoryFeedback(.selection, trigger: showColorPopover)
+        .sensoryFeedback(.impact(weight: .light), trigger: showAttachments)
+    }
+
+    // MARK: - Photos
+
+    private func addPhotoFrame(_ frame: PhotoFrame) {
+        let addOn = AddOn.photo(frame)
+        letter.addOns.append(addOn)
+        selectedAddOnId = addOn.id
+        photoTargetId = addOn.id
+        opensLibraryNext = true
+        sheet = nil
+    }
+
+    private func pickPhoto(for id: UUID) {
+        photoTargetId = id
+        showPhotoLibrary = true
+    }
+
+    private func loadPhoto(_ item: PhotosPickerItem, into id: UUID) {
+        loadingPhotoId = id
+        Task {
+            let data = try? await item.loadTransferable(type: Data.self)
+            let file = await Task.detached { data.flatMap(PhotoStore.save) }.value
+            if loadingPhotoId == id { loadingPhotoId = nil }
+            guard let file else {
+                photoFailed = true
+                return
+            }
+            // The frame may have been deleted while the photo was loading.
+            guard let index = letter.addOns.firstIndex(where: { $0.id == id }) else { return }
+            letter.addOns[index].photoFile = file
+            letter.addOns[index].photoOffset = nil
+        }
     }
 
     // MARK: - Color popover
@@ -155,130 +260,223 @@ struct EditorView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
         }
-        .background(Theme.Background.onCanvas, in: Capsule())
-        .shadow(color: Color(hex: 0x2A2A2A, alpha: 0.15), radius: 12, x: 0, y: 4)
+        .clipShape(Capsule())
+        .background {
+            Capsule()
+                .fill(Theme.Background.onCanvas)
+                .shadow(color: Color(hex: 0x2A2A2A, alpha: 0.15), radius: 12, x: 0, y: 4)
+        }
     }
 
     // MARK: - Top action bar
 
     private var topActionBar: some View {
-        HStack(spacing: 8) {
-            iconButton(bg: Color.black.opacity(0.5)) {
-                dismiss()
-            } content: {
-                Image("IconChevronLeftMedium")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 20, height: 20)
-                    .foregroundStyle(.white)
+        HStack(alignment: .top, spacing: 8) {
+            MenuButton {
+                sheet = nil
+                onOpenMenu()
             }
+            .opacity(isMenuOpen ? 0 : 1)
 
             Spacer()
 
-            HStack(spacing: 0) {
-                pillIcon("arrow-down") { /* download */ }
-                pillIcon("three-dots") { /* more */ }
-            }
-            .padding(.horizontal, 4)
-            .frame(height: 40)
-            .background(Color.black.opacity(0.5), in: Capsule())
+            toolColumn
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+    }
 
-            iconButton(bg: Theme.Background.onCanvas) {
+    /// Cancel and confirm while choosing a paper.
+    private var paperTopBar: some View {
+        HStack(alignment: .top) {
+            Button { finishChoosingPaper(keep: false) } label: {
+                toolIcon("IconCrossLarge", size: 20)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+                    .floatingButton(in: .circle)
+            }
+            .buttonStyle(PressableScaleStyle())
+            .accessibilityLabel("Cancel")
+
+            Spacer()
+
+            toolButton("Use paper") { finishChoosingPaper(keep: true) } icon: {
+                toolIcon("IconCheckmark2Medium", size: 24)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+    }
+
+    private func finishChoosingPaper(keep: Bool) {
+        Haptics.impact(.light)
+        withAnimation(.smooth(duration: 0.35)) {
+            if !keep, let paperBefore { letter.paperId = paperBefore }
+            paperBefore = nil
+        }
+    }
+
+    /// Send plus the letter's styling tools. The chevron shows or hides the
+    /// ones used less often.
+    private var toolColumn: some View {
+        VStack(spacing: 4) {
+            toolButton("Send") {
                 Haptics.notify(.success)
                 // send action
-            } content: {
-                Image("IconPaperPlaneTopRight")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 24, height: 24)
-                    .foregroundStyle(Theme.Icon.hover)
+            } icon: {
+                toolIcon("IconPaperPlaneTopRight", size: 20)
             }
+
+            toolButton("Papers") {
+                sheet = nil
+                selectedAddOnId = nil
+                withAnimation(.smooth(duration: 0.35)) {
+                    showColorPopover = false
+                    paperBefore = letter.paperId
+                }
+            } icon: {
+                currentPaper
+            }
+
+            toolButton("Bg color") {
+                sheet = nil
+                withAnimation(popoverSpring) { showColorPopover.toggle() }
+            } icon: {
+                Circle()
+                    .fill(letter.frameColor.color)
+                    .frame(width: 28, height: 28)
+                    // The line sits outside the 28pt circle.
+                    .padding(2)
+                    .background(.white, in: Circle())
+            }
+
+            if showAllTools {
+                Group {
+                    toolButton("Font") { sheet = .font } icon: { toolIcon("IconText1", size: 24) }
+                    toolButton("Text alignment") { sheet = .align } icon: { toolIcon("aligned-top", size: 24) }
+                    toolButton("Download") {
+                        // download action
+                    } icon: {
+                        toolIcon("arrow-down", size: 20)
+                    }
+                    moreMenu
+                }
+                .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity))
+            }
+
+            Button {
+                withAnimation(.smooth(duration: 0.3)) { showAllTools.toggle() }
+            } label: {
+                toolIcon("IconChevronDownMedium", size: 20)
+                    .rotationEffect(.degrees(showAllTools ? 180 : 0))
+                    .frame(width: 48, height: 32)
+                    .floatingButton(in: .capsule)
+                    // Taller tap target than the 32pt pill.
+                    .padding(.bottom, 12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableScaleStyle())
+            .accessibilityLabel(showAllTools ? "Fewer tools" : "More tools")
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .sensoryFeedback(.selection, trigger: showAllTools)
     }
 
-    private func iconButton<Content: View>(
-        bg: Color,
+    private func toolButton(
+        _ label: String,
         action: @escaping () -> Void,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder icon: () -> some View
     ) -> some View {
         Button(action: action) {
-            content()
-                .frame(width: 40, height: 40)
-                .background(bg, in: Circle())
+            toolCircle(icon()).overlay(alignment: .trailing) { toolLabel(label) }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleStyle())
+        .accessibilityLabel(label)
     }
 
-    private func pillIcon(_ name: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(name)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 20, height: 20)
+    /// Name to the left of a tool, only while the column is open. Meant for an
+    /// overlay, so it doesn't widen the column.
+    @ViewBuilder
+    private func toolLabel(_ text: String) -> some View {
+        if showAllTools {
+            Text(text)
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
+                .shadow(color: .black.opacity(0.5), radius: 0.5, y: 1)
+                .shadow(color: .black, radius: 5)
+                .fixedSize()
+                .padding(.trailing, 58)
+                .transition(.opacity)
         }
-        .buttonStyle(.plain)
     }
 
-    // MARK: - Bottom sheet
+    private func toolCircle(_ icon: some View) -> some View {
+        icon
+            .frame(width: 48, height: 48)
+            .contentShape(Circle())
+            .floatingButton(in: .circle)
+    }
 
-    private var bottomSheet: some View {
-        VStack(spacing: 20) {
-            dragHandle
+    private func toolIcon(_ name: String, size: CGFloat) -> some View {
+        Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+    }
+
+    /// Small tilted sheet of the paper the letter is on.
+    private var currentPaper: some View {
+        AssetThumbnail(name: letter.paperId)
+            // Load again when the paper changes.
+            .id(letter.paperId)
+            .scaledToFill()
+            .frame(width: 14.4, height: 22)
+            .background(.white)
+            .clipped()
+            .padding(2)
+            .background(.white, in: RoundedRectangle(cornerRadius: 1.86))
+            .shadow(color: .black.opacity(0.15), radius: 1.5, x: 1, y: 1)
+            .rotationEffect(.degrees(-3.77))
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button { onDuplicate() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+            Button(role: .destructive) { confirmsDelete = true } label: { Label("Delete", systemImage: "trash") }
+        } label: {
+            toolCircle(toolIcon("three-dots", size: 20))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("More")
+        .overlay(alignment: .trailing) { toolLabel("More").accessibilityHidden(true) }
+        .confirmationDialog("Delete this letter?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            Button("Delete Letter", role: .destructive) { onDelete() }
+        }
+    }
+
+    // MARK: - Bottom bar
+
+    /// Floating input pill, with the color row stacked above it when open.
+    private var bottomBar: some View {
+        VStack(spacing: 12) {
+            if showColorPopover {
+                colorPopover
+                    .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
+            }
 
             inputBar
-
-            toolBar
-
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 8)
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity)
-        .frame(height: resolvedSheetHeight, alignment: .top)
-        .background {
-            UnevenRoundedRectangle(
-                cornerRadii: .init(topLeading: 20, bottomLeading: 0, bottomTrailing: 0, topTrailing: 20),
-                style: .continuous
-            )
-            .fill(Theme.Background.onCanvas)
-            .shadow(color: Color(hex: 0x2A2A2A, alpha: 0.10), radius: 8, x: 0, y: -4)
-            .ignoresSafeArea(edges: .bottom)
-        }
-        .ignoresSafeArea(.container, edges: .bottom)
-        .animation(.smooth(duration: 0.25), value: sheetExpanded)
-    }
-
-    private var dragHandle: some View {
-        Capsule()
-            .fill(Color(hex: 0xD9D9D9))
-            .frame(width: 40, height: 3)
-            .opacity(0)
-            .padding(.vertical, 0)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .gesture(sheetDragGesture)
-    }
-
-    private var sheetDragGesture: some Gesture {
-        DragGesture()
-            .updating($dragOffset) { value, state, _ in
-                state = value.translation.height
-            }
-            .onEnded { value in
-                let base: CGFloat = sheetExpanded ? expandedSheetHeight : compactSheetHeight
-                let predicted = base - value.predictedEndTranslation.height
-                let midpoint = (compactSheetHeight + expandedSheetHeight) / 2
-                withAnimation(.smooth(duration: 0.25)) {
-                    sheetExpanded = predicted > midpoint
+                .background {
+                    Capsule()
+                        .fill(Theme.Background.onCanvas)
+                        .shadow(color: Color(hex: 0x595959, alpha: 0.3), radius: 9)
                 }
-            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 24)
+        // Fill the height so the bar reaches the safe-area edge and can
+        // measure its 24pt inset from the physical bottom of the screen.
+        .frame(maxHeight: .infinity, alignment: .bottom)
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private var undoButton: some View {
@@ -294,92 +492,47 @@ struct EditorView: View {
         .buttonStyle(.plain)
     }
 
-private var toolBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                toolItem(label: "Font") { sheet = .font } icon: {
-                    Image("IconText1")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 24, height: 24)
-                        .foregroundStyle(Theme.Icon.hover)
-                }
-
-                toolItem(label: "Align") { sheet = .align } icon: {
-                    Image("IconAlignmentLeft")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 24, height: 24)
-                        .foregroundStyle(Theme.Icon.hover)
-                }
-
-                toolItem(label: "Color") {
-                    withAnimation(popoverSpring) { showColorPopover.toggle() }
-                } icon: {
-                    ZStack {
-                        Circle()
-                            .fill(letter.frameColor.color)
-                            .frame(width: 28, height: 28)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(.black.opacity(0.3), lineWidth: 2)
-                            )
-                    }
-                    .frame(width: 24, height: 24)
-                }
-
-                toolItem(label: "Paper") { sheet = .paper } icon: {
-                    oversizedIcon("Icon-button-2", size: 48)
-                }
-
-                toolItem(label: "Emoji") { sheet = .emoji } icon: {
-                    oversizedIcon("Icon-button-3", size: 72)
-                }
-
-                toolItem(label: "Stickers") { sheet = .stickers } icon: {
-                    oversizedIcon("Icon-button-1", size: 72)
-                }
-
-                toolItem(label: "Photos") { sheet = .photo } icon: {
-                    oversizedIcon("Icon-button", size: 72)
-                }
-            }
-        }
-        .scrollClipDisabled()
-    }
-
-    /// Oversized PNG icons (Paper / Emoji / Stickers / Photos). The image
-    /// renders at `size` for visual weight but the layout slot stays 24pt so
-    /// it lines up with the other 24pt template icons in the toolbar.
-    private func oversizedIcon(_ name: String, size: CGFloat) -> some View {
-        ZStack {
-            Image(name)
-                .resizable()
-                .scaledToFit()
-                .frame(width: size, height: size)
-        }
-        .frame(width: 24, height: 24)
-    }
-
-    private func toolItem<Icon: View>(
-        label: String,
+    /// 28pt-wide slot in the pill.
+    private func pillTool(
+        _ label: String,
         action: @escaping () -> Void,
-        @ViewBuilder icon: () -> Icon
+        @ViewBuilder icon: () -> some View
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 12) {
-                icon()
-                Text(label)
-                    .font(.system(size: 13, weight: .medium))
-                    .tracking(0.1)
-                    .foregroundStyle(Theme.Text.tertiary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            Color.clear
+                .frame(width: 28, height: 48)
+                .overlay { icon() }
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleStyle())
+        .accessibilityLabel(label)
+    }
+
+    /// Pill tool that the attachments sheet zooms out of, open on `page`.
+    private func attachmentTool(
+        _ page: AttachmentsSheet.Kind,
+        @ViewBuilder icon: () -> some View
+    ) -> some View {
+        let kind = SheetKind.attachments(page)
+        return pillTool(page.title, action: {
+            withAnimation(popoverSpring) { showColorPopover = false }
+            sheet = kind
+        }, icon: icon)
+        // Room for artwork wider than its slot, which the source would cut off.
+        .padding(.horizontal, 10)
+        .matchedTransitionSource(id: kind, in: attachmentsNamespace) {
+            $0.clipShape(.rect(cornerRadius: 14))
+        }
+        .padding(.horizontal, -10)
+    }
+
+    /// The sticker and emoji images include wide transparent margins, so they
+    /// draw larger than their slot to give the artwork its designed size.
+    private func pillImage(_ name: String, size: CGFloat) -> some View {
+        Image(name)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
     }
 
     @ViewBuilder
@@ -406,54 +559,41 @@ private var toolBar: some View {
     }
 
     private var regularInputBar: some View {
-        HStack(spacing: 4) {
-            ZStack(alignment: .leading) {
-                if letter.content.isEmpty {
-                    Text("Express how you feel...")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.Text.secondary)
-                        .allowsHitTesting(false)
-                } else {
-                    Text(letter.content)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.Text.default)
-                        .lineLimit(1)
-                        .allowsHitTesting(false)
+        HStack(spacing: 8) {
+            Text(letter.content.isEmpty ? "Express how you feel..." : letter.content)
+                .font(.system(size: 15))
+                .tracking(letter.content.isEmpty ? 0 : 0.1)
+                .foregroundStyle(letter.content.isEmpty ? Theme.Text.secondary : Theme.Text.default)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .padding(.leading, 16)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(sheetTransition) {
+                        composing = true
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 16)
-            .padding(.trailing, letter.content.isEmpty ? 0 : 16)
-            .padding(.vertical, 8)
+                .accessibilityAddTraits(.isButton)
 
             if letter.content.isEmpty {
-                Button {
+                pillTool("Record voice") {
                     withAnimation(.smooth(duration: 0.25)) {
                         isRecordingVoice = true
                     }
                     Haptics.impact(.light)
-                } label: {
-                    Image("voice")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 20, height: 20)
-                        .foregroundStyle(Theme.Icon.hover)
-                        .frame(width: 32, height: 32)
-                        .background(Theme.Border.inputHover, in: Circle())
+                } icon: {
+                    toolIcon("voice", size: 18).foregroundStyle(Theme.Icon.hover)
                 }
-                .buttonStyle(.plain)
-                .padding(.trailing, 4)
+            }
+
+            attachmentTool(.stickers) { pillImage("Icon-button-1", size: 67.2) }
+            attachmentTool(.emojis) { pillImage("Icon-button-3", size: 54.5).offset(x: 1.4) }
+            attachmentTool(.frames) {
+                PhotoFrameView(frame: .cabinet, width: 16.2).rotationEffect(.degrees(-5.3))
             }
         }
-        .frame(minHeight: 40)
-        .background(Capsule().fill(Theme.Background.default))
-        .contentShape(Capsule())
-        .onTapGesture {
-            withAnimation(sheetTransition) {
-                composing = true
-            }
-        }
+        .padding(.trailing, 16)
+        .frame(height: 48)
     }
 
     /// Body of the compose CustomSheet — multiline TextField + a floating

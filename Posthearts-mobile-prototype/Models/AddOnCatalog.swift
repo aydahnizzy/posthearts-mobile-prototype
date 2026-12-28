@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 /// Catalog of add-ons available in the picker. Asset names match the files in
 /// `Resources/Emojis` (PNG) and `Resources/Stickers` (WebP), imported from the
@@ -87,102 +87,34 @@ enum AddOnCatalog {
 
     /// Flat list of every sticker name across all packs.
     static let stickers: [String] = stickerPacks.flatMap(\.items)
-}
 
-struct AddOnPicker: View {
-    @Bindable var letter: Letter
-    var initialTab: Tab = .emoji
-    @Environment(\.dismiss) private var dismiss
-    @State private var tab: Tab
-    @State private var stickerPackIndex: Int = 0
-
-    init(letter: Letter, initialTab: Tab = .emoji) {
-        self.letter = letter
-        self.initialTab = initialTab
-        self._tab = State(initialValue: initialTab)
-    }
-
-    enum Tab: String, CaseIterable, Identifiable {
-        case emoji = "Emojis", sticker = "Stickers"
-        var id: String { rawValue }
-    }
-
-    private let columns = [GridItem(.adaptive(minimum: 72), spacing: 12)]
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("", selection: $tab) {
-                    ForEach(Tab.allCases) { t in Text(t.rawValue).tag(t) }
-                }
-                .pickerStyle(.segmented)
-                .padding()
-
-                if tab == .sticker {
-                    stickerPackBar
-                }
-
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        ForEach(items, id: \.self) { name in
-                            Button {
-                                letter.addOns.append(
-                                    AddOn.random(kind: tab == .emoji ? .emoji : .sticker, assetName: name)
-                                )
-                                dismiss()
-                            } label: {
-                                AddOnImage(name: name)
-                                    .scaledToFit()
-                                    .frame(width: 64, height: 64)
-                                    .padding(8)
-                                    .background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding()
-                }
-            }
-            .navigationTitle("Add-Ons")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
+    /// Names with a word starting with each word of `query`. Matches on the
+    /// sticker itself come before matches on its pack's name.
+    static func search(_ query: String, in names: [String]) -> [String] {
+        let terms = words(query)
+        guard !terms.isEmpty else { return names }
+        func matches(_ words: [String]) -> Bool {
+            terms.allSatisfy { term in words.contains { $0.hasPrefix(term) } }
         }
+        let byName = names.filter { matches(words(title($0))) }
+        let found = Set(byName)
+        let byPack = names.filter { !found.contains($0) && matches(words(title($0) + " " + (packs[$0] ?? ""))) }
+        return byName + byPack
     }
 
-    private var stickerPackBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Array(AddOnCatalog.stickerPacks.enumerated()), id: \.offset) { idx, pack in
-                    Button { stickerPackIndex = idx } label: {
-                        Text(pack.name)
-                            .font(.system(size: 14, weight: stickerPackIndex == idx ? .semibold : .regular))
-                            .foregroundStyle(stickerPackIndex == idx ? Theme.Text.default : Theme.Text.secondary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                Capsule()
-                                    .fill(stickerPackIndex == idx ? Theme.Background.default : Color.clear)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal)
-            .padding(.bottom, 8)
-        }
+    /// Readable name, without the file name's pack prefix.
+    static func title(_ name: String) -> String {
+        let prefixes = ["iwd-", "gabriel-", "christmas-", "valentines-", "alphabet-"]
+        let prefix = prefixes.first { name.hasPrefix($0) } ?? ""
+        return name.dropFirst(prefix.count).replacingOccurrences(of: "-", with: " ")
     }
 
-    private var items: [String] {
-        switch tab {
-        case .emoji:
-            return AddOnCatalog.emojis
-        case .sticker:
-            let safeIndex = min(max(0, stickerPackIndex), AddOnCatalog.stickerPacks.count - 1)
-            return AddOnCatalog.stickerPacks[safeIndex].items
-        }
+    private static let packs: [String: String] = Dictionary(
+        stickerPacks.flatMap { pack in pack.items.map { ($0, pack.name) } },
+        uniquingKeysWith: { first, _ in first }
+    )
+
+    private static func words(_ text: String) -> [String] {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 }

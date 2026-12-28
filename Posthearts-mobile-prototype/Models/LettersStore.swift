@@ -18,8 +18,12 @@ final class LettersStore {
     init(seedSamples: Bool = true) {
         if let loaded = LettersStore.loadFromDisk() {
             self.letters = loaded
+            PhotoStore.removeAll(except: Set(loaded.flatMap(\.addOns).compactMap(\.photoFile)))
         } else {
             self.letters = seedSamples ? LettersStore.makeSampleLetters() : []
+            // Persist right away: unsaved samples would get new ids on every
+            // launch, so the last-opened letter could never be found again.
+            save()
         }
         Task { @MainActor [weak self] in
             self?.observeChanges()
@@ -132,8 +136,10 @@ final class LettersStore {
     }
 
     /// Groups by recency, mirroring web's `groupLettersByDate` in lettersUtils.ts:
-    /// today, yesterday, Last 7 Days, Last 30 Days, then by year (newest first).
-    var grouped: [DatedLetterGroup] {
+    /// today, yesterday, 7 days, 30 days, then by year (newest first).
+    /// A non-empty `query` keeps only letters whose name in the list contains it.
+    func grouped(matching query: String = "") -> [DatedLetterGroup] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let cal = Calendar.current
         let nowDay = cal.startOfDay(for: Date())
         let currentYear = cal.component(.year, from: Date())
@@ -144,8 +150,10 @@ final class LettersStore {
         var last30: [Letter] = []
         var byYear: [Int: [Letter]] = [:]
 
-        let sorted = letters.sorted(by: { $0.updatedAt > $1.updatedAt })
-        for letter in sorted {
+        let matches = query.isEmpty ? sortedByRecency : sortedByRecency.filter {
+            $0.displayTitle.localizedStandardContains(query)
+        }
+        for letter in matches {
             let day = cal.startOfDay(for: letter.updatedAt)
             let diff = cal.dateComponents([.day], from: day, to: nowDay).day ?? 0
             switch diff {
@@ -162,8 +170,8 @@ final class LettersStore {
         var groups: [DatedLetterGroup] = []
         if !today.isEmpty     { groups.append(.init(id: "today",     label: "Today",        order: 0, letters: today)) }
         if !yesterday.isEmpty { groups.append(.init(id: "yesterday", label: "Yesterday",    order: 1, letters: yesterday)) }
-        if !last7.isEmpty     { groups.append(.init(id: "last7",     label: "Last 7 days",  order: 2, letters: last7)) }
-        if !last30.isEmpty    { groups.append(.init(id: "last30",    label: "Last 30 days", order: 3, letters: last30)) }
+        if !last7.isEmpty     { groups.append(.init(id: "last7",     label: "7 Days ago",  order: 2, letters: last7)) }
+        if !last30.isEmpty    { groups.append(.init(id: "last30",    label: "30 Days ago", order: 3, letters: last30)) }
         for y in byYear.keys.sorted(by: >) {
             groups.append(.init(id: "year-\(y)", label: "\(y)", order: 4 + (currentYear - y), letters: byYear[y] ?? []))
         }

@@ -7,14 +7,19 @@ struct AddOnView: View {
     let scale: CGFloat               // su: pixels-per-design-unit
     let isSelected: Bool
     var interactive: Bool = true
+    var isLoadingPhoto: Bool = false
     let onSelect: () -> Void
     let onDelete: () -> Void
+    var onPickPhoto: () -> Void = {}
 
     // Live gesture deltas, applied on top of stored state.
     @State private var dragOffset: CGSize = .zero
     @State private var pinchScale: CGFloat = 1.0
     @State private var spinDelta: Double = 0
     @State private var resizeFactor: CGFloat = 1.0
+    /// Live photo offset while the reposition chip is held. Gesture state, so
+    /// it clears itself if the system cancels the drag.
+    @GestureState private var liveOffset: CGFloat?
 
     // Selection chrome metrics — mirror the web wireframe.
     private let outlinePadding: CGFloat = 10
@@ -32,12 +37,26 @@ struct AddOnView: View {
 
     var body: some View {
         ZStack {
-            AddOnImage(name: addOn.assetName)
-                .scaledToFit()
-                .frame(width: displayWidth, height: displayHeight)
+            if let frame = addOn.photoFrame {
+                PhotoFrameView(
+                    frame: frame,
+                    photo: photo,
+                    offset: liveOffset ?? addOn.photoOffset ?? 0,
+                    isRepositioning: liveOffset != nil,
+                    isLoading: isLoadingPhoto,
+                    width: displayWidth
+                )
+            } else {
+                AddOnImage(name: addOn.assetName)
+                    .scaledToFit()
+                    .frame(width: displayWidth, height: displayHeight)
+            }
 
             if isSelected && interactive {
-                selectionChrome
+                // Out of the way while repositioning, like the web.
+                Group { selectionChrome }
+                    .opacity(liveOffset == nil ? 1 : 0)
+                if cropExcess > 1 { repositionChip }
             }
         }
         .rotationEffect(.radians(totalRotation))
@@ -76,26 +95,102 @@ struct AddOnView: View {
         // Top-center trash chip — wrapped in a Button so the tap reliably
         // wins over the surrounding drag/pinch gestures and the LetterPreview
         // background tap that otherwise deselects the add-on.
-        Button {
-            Haptics.impact(.medium)
-            onDelete()
-        } label: {
-            chip {
-                Image("trash-can")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 14, height: 14)
-                    .foregroundStyle(.black.opacity(0.85))
+        HStack(spacing: 8) {
+            Button {
+                Haptics.impact(.medium)
+                onDelete()
+            } label: {
+                chip {
+                    Image("trash-can")
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 14, height: 14)
+                        .foregroundStyle(.black.opacity(0.85))
+                }
+            }
+
+            if addOn.kind == .photo {
+                Button(action: onPickPhoto) { selectPhotoChip }
+                    .disabled(isLoadingPhoto)
             }
         }
         .buttonStyle(.plain)
+        .fixedSize()
         .offset(y: -outerHeight / 2 - chipSize / 2 - chipGap)
 
         // Bottom-center rotate chip.
         chip(systemImage: "arrow.clockwise")
             .highPriorityGesture(rotateHandleGesture)
             .offset(y: outerHeight / 2 + chipSize / 2 + chipGap)
+    }
+
+    private var selectPhotoChip: some View {
+        HStack(spacing: 4) {
+            Image("images-select")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 18, height: 18)
+            Text("Select")
+                .font(.system(size: 12, weight: .medium))
+                .fixedSize()
+        }
+        .foregroundStyle(.black.opacity(0.85))
+        .padding(.horizontal, 8)
+        .frame(height: chipSize)
+        .background(Capsule().fill(.white).shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 1))
+        .contentShape(Capsule())
+        .accessibilityLabel("Select photo")
+    }
+
+    // MARK: - Photo repositioning
+
+    private var photo: UIImage? {
+        addOn.photoFile.flatMap(PhotoStore.image(named:))
+    }
+
+    /// Points of photo hidden by the frame, along whichever side is cropped.
+    private var cropExcess: CGFloat {
+        guard let frame = addOn.photoFrame, let photo else { return 0 }
+        let excess = PhotoFrameView.excess(of: photo, in: frame, width: displayWidth)
+        return max(excess.width, excess.height)
+    }
+
+    /// Hold and drag to slide the photo inside its frame.
+    private var repositionChip: some View {
+        chip {
+            Image("pinch")
+                .renderingMode(.template)
+                .foregroundStyle(.black.opacity(0.85))
+        }
+        .highPriorityGesture(repositionGesture)
+        .offset(x: repositionSide * (outerWidth / 2 + chipSize / 2 + chipGap))
+        .accessibilityLabel("Reposition photo")
+    }
+
+    /// The web always uses the right side. On a phone that can be off screen,
+    /// so the chip goes on whichever side faces the middle of the letter.
+    private var repositionSide: CGFloat {
+        let isOnRight = addOn.position.x + addOn.size.width / 2 > PaperGeometry.designWidth / 2
+        let isUpright = Foundation.cos(addOn.rotation) >= 0
+        return isOnRight == isUpright ? -1 : 1
+    }
+
+    private var repositionGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($liveOffset) { v, state, _ in state = photoOffset(for: v) }
+            .onEnded { v in addOn.photoOffset = photoOffset(for: v) }
+    }
+
+    /// The drag is already in the photo's own rotated space, so the photo
+    /// tracks the finger along its cropped side.
+    private func photoOffset(for drag: DragGesture.Value) -> CGFloat {
+        let current = addOn.photoOffset ?? 0
+        guard let frame = addOn.photoFrame, let photo, cropExcess > 0 else { return current }
+        let excess = PhotoFrameView.excess(of: photo, in: frame, width: displayWidth)
+        let distance = excess.width > excess.height ? drag.translation.width : drag.translation.height
+        return min(max(0, current - distance / cropExcess), 1)
     }
 
     private var cornerHandle: some View {
