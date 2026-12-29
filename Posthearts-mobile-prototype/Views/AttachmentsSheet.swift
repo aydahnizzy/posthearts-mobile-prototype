@@ -94,74 +94,21 @@ struct AttachmentsSheet: View {
             detents = [selectedDetent]
         }
         .sensoryFeedback(.impact(weight: .light), trigger: page)
-        .fullWidthSheet()
         // The papers are big files that would otherwise pop in blank.
         .task { await AssetThumbnail.preload(Paper.all.map(\.id)) }
-        .overlay(alignment: .top) {
-            // The system indicator follows the app's light mode and shows black.
-            Capsule()
-                .fill(.white.opacity(0.7))
-                .frame(width: 39, height: 4)
-                .padding(.top, 4)
-                .opacity(page == nil ? 1 : 0)
-                .accessibilityHidden(true)
-        }
-        .environment(\.colorScheme, .dark)
         .presentationDetents(detents, selection: $selectedDetent)
-        .presentationDragIndicator(.hidden)
-        // No custom corner radius: the system matches the bottom corners to the
-        // device's own.
-        .presentationBackgroundInteraction(.enabled)
-        .presentationBackground {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(.black.opacity(0.55))
-                // Shrinking resizes this ahead of the sheet; the extra depth
-                // keeps the bottom covered until the sheet catches up.
-                .padding(.bottom, -500)
-                .environment(\.colorScheme, .dark)
-        }
+        .editorSheetStyle(showsGrabber: page == nil)
     }
 
     private var header: some View {
-        ZStack {
-            Text(page?.title ?? "Attachments")
-                .font(.system(size: 15, weight: .medium))
-                .tracking(0.1)
-                .foregroundStyle(.white)
-                .id(page)
-                .transition(.blurReplace)
-                .accessibilityAddTraits(.isHeader)
+        EditorSheetHeader(
+            title: page?.title ?? "Attachments",
+            icon: page == nil ? "IconCrossMedium" : "IconChevronLeftMedium",
+            iconLabel: page == nil ? "Close" : "Back",
+            inset: Self.headerInset(for: page)
+        ) {
+            if page == nil { onClose() } else { show(nil) }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 32)
-        .overlay(alignment: .leading) {
-            Button {
-                if page == nil { onClose() } else { show(nil) }
-            } label: {
-                ZStack {
-                    Image(page == nil ? "IconCrossMedium" : "IconChevronLeftMedium")
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 20, height: 20)
-                        .id(page == nil)
-                        .transition(.blurReplace)
-                }
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(.white.opacity(0.1), in: .circle)
-                .glassEffect(.clear.interactive(), in: .circle)
-                // Grow the tap target without moving the icon.
-                .padding(6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(-6)
-            .accessibilityLabel(page == nil ? "Close" : "Back")
-        }
-        .padding(.horizontal, Self.headerInset(for: page))
-        .padding(.top, Self.headerInset(for: page))
     }
 
     private func show(_ page: Kind?) {
@@ -310,10 +257,20 @@ private struct BelowTopBarDetent: CustomPresentationDetent {
     }
 }
 
+/// Marks something that comes with Pro. Hidden for people already on Pro.
 struct ProTag: View {
+    /// Stored setting for whether this person is on Pro. Nothing sets it yet:
+    /// there are no accounts.
+    static let isProMemberKey = "isProMember"
+
     var showsLabel: Bool = true
+    @AppStorage(isProMemberKey) private var isProMember = false
 
     var body: some View {
+        if !isProMember { tag }
+    }
+
+    private var tag: some View {
         HStack(spacing: 3) {
             Image("diamond")
                 .renderingMode(.template)

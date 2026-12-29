@@ -74,8 +74,7 @@ struct LetterPreview: View {
     @ViewBuilder
     private func paperBaseLayer(width: CGFloat, height: CGFloat, scale: CGFloat) -> some View {
         ZStack {
-            Image(uiImage: UIImage(named: letter.paper.id) ?? UIImage())
-                .resizable()
+            PaperImage(name: letter.paper.id)
                 .scaledToFill()
                 .frame(width: width, height: height)
                 .clipped()
@@ -147,5 +146,44 @@ struct LetterPreview: View {
         ))
         .frame(width: width, height: height, alignment: alignment)
         .allowsHitTesting(false)
+    }
+}
+
+/// The letter's paper at screen size. Shows the small copy first when the
+/// large one isn't in memory yet, then swaps it in once decoded.
+private struct PaperImage: View {
+    let name: String
+    @State private var image: UIImage?
+
+    init(name: String) {
+        self.name = name
+        _image = State(initialValue: Self.best(name))
+    }
+
+    private static func best(_ name: String) -> UIImage? {
+        BundleImageCache.cached(name, .display) ?? BundleImageCache.cached(name, .thumbnail)
+    }
+
+    var body: some View {
+        Image(uiImage: image ?? UIImage())
+            .resizable()
+            .task(id: name) {
+                image = Self.best(name)
+                if BundleImageCache.cached(name, .display) != nil { return }
+                let name = name
+                if image == nil {
+                    let small = await Task.detached(priority: .userInitiated) {
+                        BundleImageCache.load(name, .thumbnail)
+                    }.value
+                    // A different paper may have been picked meanwhile.
+                    guard !Task.isCancelled else { return }
+                    image = small
+                }
+                let large = await Task.detached(priority: .userInitiated) {
+                    BundleImageCache.load(name, .display)
+                }.value
+                guard !Task.isCancelled, let large else { return }
+                image = large
+            }
     }
 }

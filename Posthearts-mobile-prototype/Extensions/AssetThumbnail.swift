@@ -1,22 +1,22 @@
 import SwiftUI
-import ImageIO
 
-/// Small, cached version of a bundled image, decoded off the main thread.
-/// Stickers and papers ship at full size, which is too slow to decode while a
-/// grid of them scrolls.
+/// Small version of a bundled paper, sticker or emoji. It's decoded off the
+/// main thread and kept on the device, so grids fill in straight away.
 struct AssetThumbnail: View {
     let name: String
+    var size: BundleImageCache.Size = .thumbnail
     @State private var image: UIImage?
 
-    init(name: String) {
+    init(name: String, size: BundleImageCache.Size = .thumbnail) {
         self.name = name
-        _image = State(initialValue: ThumbnailCache.cached(name))
+        self.size = size
+        _image = State(initialValue: BundleImageCache.cached(name, size))
     }
 
-    /// Loads thumbnails ahead of time so they're ready when first shown.
-    static func preload(_ names: [String]) async {
+    /// Loads images ahead of time so they're ready when first shown.
+    static func preload(_ names: [String], size: BundleImageCache.Size = .thumbnail) async {
         await Task.detached(priority: .utility) {
-            for name in names { _ = ThumbnailCache.load(name) }
+            for name in names { _ = BundleImageCache.load(name, size) }
         }.value
     }
 
@@ -24,36 +24,16 @@ struct AssetThumbnail: View {
         Image(uiImage: image ?? UIImage())
             .resizable()
             .task(id: name) {
-                guard image == nil else { return }
-                let name = name
-                image = await Task.detached(priority: .userInitiated) { ThumbnailCache.load(name) }.value
+                if let hit = BundleImageCache.cached(name, size) {
+                    image = hit
+                    return
+                }
+                let name = name, size = size
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    BundleImageCache.load(name, size)
+                }.value
+                guard !Task.isCancelled else { return }
+                image = loaded
             }
-    }
-}
-
-nonisolated private enum ThumbnailCache {
-    private static let maxPixelSize = 330
-    private static let cache = NSCache<NSString, UIImage>()
-
-    static func cached(_ name: String) -> UIImage? {
-        cache.object(forKey: name as NSString)
-    }
-
-    static func load(_ name: String) -> UIImage? {
-        if let hit = cached(name) { return hit }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-        ]
-        for ext in ["webp", "png", "jpg", "jpeg"] {
-            guard let url = Bundle.main.url(forResource: name, withExtension: ext),
-                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            else { continue }
-            let image = UIImage(cgImage: cgImage)
-            cache.setObject(image, forKey: name as NSString)
-            return image
-        }
-        return nil
     }
 }

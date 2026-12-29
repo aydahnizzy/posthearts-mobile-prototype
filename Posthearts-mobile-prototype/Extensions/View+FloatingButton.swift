@@ -18,7 +18,7 @@ extension View {
 
 /// Light 5pt blur of what's behind. The system materials blur far more and add
 /// their own tint, so this holds one part-way in.
-private struct BackdropBlur: UIViewRepresentable {
+struct BackdropBlur: UIViewRepresentable {
     func makeUIView(context: Context) -> BlurView { BlurView() }
     func updateUIView(_ view: BlurView, context: Context) {}
 

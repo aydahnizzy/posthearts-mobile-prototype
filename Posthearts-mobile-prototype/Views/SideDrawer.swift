@@ -21,6 +21,8 @@ struct SideDrawer<Menu: View, Page: View>: View {
 
     /// Width of the page left showing when the menu is open.
     private let peek: CGFloat = 60
+    /// The same at every point of the slide. At rest it is hidden by the
+    /// screen's own, rounder corners.
     private let cornerRadius: CGFloat = 34
 
     var body: some View {
@@ -41,14 +43,15 @@ struct SideDrawer<Menu: View, Page: View>: View {
                     .frame(width: geo.size.width)
                     .accessibilityHidden(isOpen)
                     .overlay { scrim(progress: progress) }
+                    // The mask reaches under the status bar and home indicator,
+                    // so the rounded corners sit at the screen's top and bottom
+                    // edges instead of at the safe area's.
                     .mask {
-                        RoundedRectangle(cornerRadius: cornerRadius * progress)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .ignoresSafeArea()
                     }
                     .background {
-                        RoundedRectangle(cornerRadius: cornerRadius * progress)
-                            .fill(Theme.Background.onCanvas)
-                            .shadow(color: Color(hex: 0x2A2A2A, alpha: 0.1 * progress), radius: 8, x: -8)
+                        pageShadow(progress: progress)
                             .ignoresSafeArea()
                     }
                     // The menu's keyboard shouldn't push the page up.
@@ -57,6 +60,23 @@ struct SideDrawer<Menu: View, Page: View>: View {
                     // appearing at its final position.
                     .geometryGroup()
                     .offset(x: x)
+
+                // On iOS 27 something in the editor still draws past the mask
+                // at the top corner, so repaint what belongs outside the page's
+                // rounded corners on top: the menu's color and the page's shadow.
+                ZStack {
+                    Rectangle().fill(Theme.Background.onCanvas)
+                    pageShadow(progress: progress)
+                }
+                .mask {
+                    CornerCutout(radius: cornerRadius)
+                        .fill(style: FillStyle(eoFill: true))
+                }
+                .frame(width: geo.size.width)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .offset(x: x)
             }
             .gesture(
                 DrawerPan(
@@ -70,6 +90,14 @@ struct SideDrawer<Menu: View, Page: View>: View {
         }
         .background(Theme.Background.onCanvas, ignoresSafeAreaEdges: .all)
         .onPreferenceChange(DrawerSwipeDisabledKey.self) { swipeDisabled = $0 }
+    }
+
+    /// The page's shape in the menu's color, casting the page's shadow.
+    private func pageShadow(progress: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Theme.Background.onCanvas)
+            // Figma's blur of 10 is a SwiftUI radius of 5.
+            .shadow(color: Color(hex: 0x2A2A2A, alpha: 0.2 * progress), radius: 5, x: -5)
     }
 
     @ViewBuilder
@@ -101,6 +129,23 @@ struct SideDrawer<Menu: View, Page: View>: View {
             isOpen = opens
             dragX = nil
         }
+    }
+}
+
+/// A rectangle with its rounded version cut out of it, leaving only the bits
+/// outside the corners. Filled with the even-odd rule.
+private struct CornerCutout: Shape {
+    var radius: CGFloat
+
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        path.addPath(RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect))
+        return path
     }
 }
 

@@ -35,10 +35,18 @@ struct SideMenu: View {
                 if !showSearch {
                     VStack(spacing: 8) {
                         navRow("New letter", icon: "circle-plus", action: onNewLetter)
-                        navRow("Inbox", icon: "people-like", action: onOpenInbox)
+                        navRow("Inbox", icon: "IconMailbox", action: onOpenInbox)
                         navRow("Templates", icon: "box-sparkle") { placeholder = .templates }
                     }
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 24)
+                    .overlay(alignment: .bottom) {
+                        // Edge to edge, past the list's own padding.
+                        Rectangle()
+                            .fill(Color(hex: 0xF5F5F5))
+                            .frame(height: 1)
+                            .padding(.horizontal, -8)
+                    }
+                    .padding(.bottom, 4)
                 } else if groups.isEmpty {
                     Text("No results found")
                         .font(.system(size: 13, weight: .medium))
@@ -51,10 +59,10 @@ struct SideMenu: View {
                 ForEach(groups) { group in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(group.label)
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .tracking(0.1)
                             .foregroundStyle(Theme.Text.secondary)
-                            .frame(height: 21)
+                            .frame(height: 18)
                             .padding(.horizontal, 16)
                             .accessibilityAddTraits(.isHeader)
 
@@ -68,14 +76,16 @@ struct SideMenu: View {
             .offset(y: listOffset)
         }
         .scrollIndicators(.hidden)
+        // Only the keyboard: search itself stays open until its x is tapped.
         .scrollDismissesKeyboard(.immediately)
         .onScrollGeometryChange(for: CGFloat.self) {
             max(0, -($0.contentOffset.y + $0.contentInsets.top))
         } action: { _, distance in
-            pull.scrolled(to: distance)
+            // Nothing to pull for once search is open.
+            if !showSearch { pull.scrolled(to: distance) }
         }
         .onScrollPhaseChange { old, new in
-            if pull.phaseChanged(from: old, to: new), !showSearch { openSearchFromPull() }
+            if !showSearch, pull.phaseChanged(from: old, to: new) { openSearchFromPull() }
         }
         .scrollPosition($scroll)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -106,10 +116,6 @@ struct SideMenu: View {
             guard !Task.isCancelled else { return }
             query = ""
             showSearch = false
-        }
-        .onChange(of: isSearching) { _, isSearching in
-            // Leaving the field without typing anything puts it away.
-            if !isSearching, isOpen, query.isEmpty { setSearch(false) }
         }
         .sheet(item: $placeholder) { kind in
             Group {
@@ -151,7 +157,7 @@ struct SideMenu: View {
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 32, height: 32)
+                        .frame(height: 40)
                         .foregroundStyle(Theme.Icon.brand)
                         .accessibilityLabel("Posthearts")
                         .transition(.opacity)
@@ -264,7 +270,7 @@ struct SideMenu: View {
         .buttonStyle(PressableScaleStyle())
         .accessibilityLabel("Settings")
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 16)
+        .padding(.leading, 20)
         .padding(.bottom, 24)
     }
 
@@ -283,7 +289,7 @@ struct SideMenu: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .frame(height: 37)
         }
         .buttonStyle(MenuRowStyle())
@@ -291,7 +297,7 @@ struct SideMenu: View {
 
     private func letterRow(_ letter: Letter) -> some View {
         Button { onOpenLetter(letter) } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 16) {
                 LetterPreview(
                     letter: letter,
                     selectedAddOnId: .constant(nil),
@@ -307,7 +313,7 @@ struct SideMenu: View {
                 .accessibilityHidden(true)
 
                 Text(letter.displayTitle)
-                    .font(.system(size: 15))
+                    .font(.system(size: 15, weight: .medium))
                     .tracking(0.1)
                     .foregroundStyle(Theme.Text.default)
                     .lineLimit(1)
@@ -362,7 +368,7 @@ struct MenuButton: View {
         Button(action: action) {
             Image("IconBarsThree2")
                 .renderingMode(.template)
-                .frame(width: 44, height: 44)
+                .frame(width: 48, height: 48)
                 .contentShape(Circle())
                 .floatingButton(in: .circle)
         }

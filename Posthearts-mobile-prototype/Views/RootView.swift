@@ -38,6 +38,7 @@ struct RootView: View {
                     if let letter = currentLetter {
                         EditorView(
                             letter: letter,
+                            recentPaperIds: store.recentPaperIds,
                             isMenuOpen: showMenu,
                             onOpenMenu: openMenu,
                             onDuplicate: { open(store.duplicate(letter)) },

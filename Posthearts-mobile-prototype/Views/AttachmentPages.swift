@@ -29,39 +29,9 @@ struct AddOnGridPage: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
-            Image("magnifying-glass")
-                .renderingMode(.template)
-                .accessibilityHidden(true)
-            TextField("Search", text: $query, prompt: Text("Search").foregroundStyle(.white.opacity(0.5)))
-                .font(.system(size: 15))
-                .tracking(0.1)
-                .tint(.white)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .focused($isSearching)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.white.opacity(0.5))
-                        .frame(width: 40, height: 40)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, -12)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 12)
-        .frame(height: 40)
-        .background(.white.opacity(0.1), in: .capsule)
-        .glassEffect(.clear, in: .capsule)
-        .contentShape(Capsule())
-        .onTapGesture { isSearching = true }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
+        SheetSearchField(query: $query, isFocused: $isSearching)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
     }
 
     private var grid: some View {
