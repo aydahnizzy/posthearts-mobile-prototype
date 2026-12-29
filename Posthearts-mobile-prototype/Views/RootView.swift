@@ -1,46 +1,63 @@
 import SwiftUI
 
+/// The app opens straight into the last letter you had open. Everything else
+/// is reached from the side menu, which the current page slides aside to reveal.
 struct RootView: View {
     @State private var store = LettersStore()
-    @State private var path: [Letter] = []
-    @State private var tab: Tab = .home
-    @State private var transitionVersion: Int = 0
-    @State private var activeLetterId: UUID? = nil
-    @State private var chromeVisible: Bool = true
-    @Namespace private var letterNamespace
+    @State private var page: Page = .letter
+    @State private var showMenu: Bool = false
+    @State private var isSearchingLetters: Bool = false
+    @AppStorage("lastLetterId") private var lastLetterId: String = ""
     @Environment(\.scenePhase) private var scenePhase
 
-    enum Tab { case home, mailbox }
+    private enum Page { case letter, mailbox }
+
+    /// Falls back to the most recent letter on first launch, or when the
+    /// last-opened one has been deleted.
+    private var currentLetter: Letter? {
+        store.letters.first { $0.id.uuidString == lastLetterId } ?? store.sortedByRecency.first
+    }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            content
-                .overlay(alignment: .bottom) {
-                    bottomNav
-                        .opacity(chromeVisible ? 1 : 0)
-                        .offset(y: chromeVisible ? 0 : 120)
-                        .animation(.easeInOut(duration: 0.25), value: chromeVisible)
+        SideDrawer(isOpen: $showMenu, menuFillsScreen: isSearchingLetters) {
+            SideMenu(
+                store: store,
+                isOpen: showMenu,
+                showSearch: $isSearchingLetters,
+                currentLetterId: page == .letter ? currentLetter?.id : nil,
+                onNewLetter: { open(store.create()) },
+                onOpenInbox: { show(.mailbox) },
+                onOpenLetter: open
+            )
+        } page: {
+            ZStack {
+                Theme.Background.canvas.ignoresSafeArea()
+
+                switch page {
+                case .letter:
+                    if let letter = currentLetter {
+                        EditorView(
+                            letter: letter,
+                            recentPaperIds: store.recentPaperIds,
+                            isMenuOpen: showMenu,
+                            onOpenMenu: openMenu,
+                            onDuplicate: { open(store.duplicate(letter)) },
+                            onDelete: { store.delete(letter.id) }
+                        )
+                            // Fresh editor state per letter.
+                            .id(letter.id)
+                    }
+                case .mailbox:
+                    MailboxView(isMenuOpen: showMenu, onOpenMenu: openMenu)
                 }
-                .navigationDestination(for: Letter.self) { letter in
-                    EditorView(letter: letter)
-                        .navigationTransition(.zoom(
-                            sourceID: ZoomID(id: letter.id, version: transitionVersion),
-                            in: letterNamespace
-                        ))
-                        .toolbar(.hidden, for: .navigationBar)
-                        .onDisappear {
-                            activeLetterId = nil
-                            transitionVersion &+= 1
-                        }
-                }
-        }
-        .onChange(of: path) { _, newPath in
-            if let letter = newPath.last {
-                activeLetterId = letter.id
             }
         }
-        .sensoryFeedback(.selection, trigger: tab)
-        .sensoryFeedback(.impact(weight: .light), trigger: path.count)
+        .sensoryFeedback(.impact(weight: .light), trigger: showMenu)
+        .onChange(of: currentLetter?.id, initial: true) { _, id in
+            // Pin the fallback so it can't change while it's on screen, and
+            // always have a letter to show.
+            lastLetterId = (id ?? store.create().id).uuidString
+        }
         .onChange(of: scenePhase) { _, phase in
             // Force a synchronous save before the app suspends so a Stop
             // from Xcode (or backgrounding) can't drop pending edits.
@@ -50,82 +67,30 @@ struct RootView: View {
         }
     }
 
-    @ViewBuilder
-    private var content: some View {
-        switch tab {
-        case .home:
-            HomeView(
-                store: store,
-                namespace: letterNamespace,
-                transitionVersion: transitionVersion,
-                activeLetterId: activeLetterId,
-                chromeVisible: $chromeVisible
-            )
-        case .mailbox:
-            MailboxView()
-        }
+    private func openMenu() {
+        withAnimation(.smooth(duration: 0.35)) { showMenu = true }
     }
 
-    // MARK: - Bottom nav
-
-    private var bottomNav: some View {
-        HStack(spacing: 8) {
-            navIconButton(isActive: tab == .home) {
-                Image("IconHomeRoundDoor")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-                    .foregroundStyle(tab == .home ? Theme.Icon.hover : Theme.Icon.secondary)
-            } action: { tab = .home }
-
-            navIconButton(isActive: false) {
-                Image("circle-plus")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 36, height: 36)
-                    .foregroundStyle(Theme.Icon.secondary)
-            } action: {
-                let letter = store.create()
-                path.append(letter)
-            }
-
-            navIconButton(isActive: tab == .mailbox) {
-                Image("IconMailbox")
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 28, height: 28)
-                    .foregroundStyle(tab == .mailbox ? Theme.Icon.hover : Theme.Icon.secondary)
-            } action: { tab = .mailbox }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .padding(.bottom, 0)
-        .background(Theme.Background.canvas)
+    private func show(_ newPage: Page) {
+        page = newPage
+        slidePageBack()
     }
 
-    private func navIconButton<Content: View>(
-        isActive: Bool,
-        @ViewBuilder icon: () -> Content,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            icon()
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.plain)
+    private func open(_ letter: Letter) {
+        lastLetterId = letter.id.uuidString
+        page = .letter
+        slidePageBack()
     }
-}
 
-/// Composite id for the matched zoom transition. Bumping `version` after each
-/// dismiss makes the next push use a fresh id, working around an iOS 18 bug
-/// where the system's source-hide state leaks across consecutive interactive
-/// dismisses of the same letter.
-struct ZoomID: Hashable {
-    let id: UUID
-    let version: Int
+    /// Building an editor can block for longer than the slide lasts, which
+    /// would skip it. The new page goes in behind the strip first, and the
+    /// slide starts once the main thread is free again.
+    private func slidePageBack() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            withAnimation(.smooth(duration: 0.35)) { showMenu = false }
+        }
+    }
 }
 
 #Preview {

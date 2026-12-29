@@ -104,7 +104,8 @@ final class Letter: Identifiable, Hashable, Codable {
             .map(String.init)?
             .trimmingCharacters(in: .whitespaces) ?? ""
         if firstLine.isEmpty { return "Untitled" }
-        return String(firstLine.prefix(40))
+        // Long enough that views truncate with an ellipsis at their own width.
+        return String(firstLine.prefix(120))
     }
 
     /// Compact relative time string for the home grid caption: "Now", "5m",

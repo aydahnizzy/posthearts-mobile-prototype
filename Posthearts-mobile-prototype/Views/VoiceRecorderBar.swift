@@ -108,13 +108,10 @@ struct VoiceRecorderBar: View {
                     .transition(.blurReplace)
                 }
             }
-            .padding(.trailing, 4)
+            .padding(.trailing, 8)
             .animation(.smooth(duration: 0.15), value: state)
         }
-        .frame(minHeight: 40)
-        .background(
-            Capsule().fill(state == .processing ? Theme.Background.onCanvas : Theme.Background.default)
-        )
+        .frame(minHeight: 48)
         .overlay {
             if state == .processing {
                 ZStack {
