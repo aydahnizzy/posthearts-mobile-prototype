@@ -3,8 +3,6 @@ import PhotosUI
 
 struct EditorView: View {
     @Bindable var letter: Letter
-    /// Papers on the person's letters, most recently edited first.
-    var recentPaperIds: [String] = []
     /// Hides the menu button while the side menu is open.
     var isMenuOpen: Bool = false
     var onOpenMenu: () -> Void = {}
@@ -13,12 +11,26 @@ struct EditorView: View {
 
     @State private var selectedAddOnId: UUID? = nil
     @State private var sheet: SheetKind?
+    /// Sheet to open once the one on screen has gone, so two never share a presentation.
+    @State private var nextSheet: SheetKind?
+    /// Size slider pulled past an end, which stretches its capsule.
+    @State private var sizeOverdrag: CGFloat = 0
+    /// Size slider's knob while it's being dragged.
+    @State private var sizeDragY: CGFloat?
     @State private var showAllTools: Bool = false
     @State private var confirmsDelete: Bool = false
     /// What's being chosen from the strip at the bottom, if anything.
     @State private var choosing: Chooser?
     /// How far the papers panel is dragged. The letter follows it.
     @State private var paperPanel = PaperPanelState()
+    /// Pinch zoom on the letter, about `zoomAnchor` on the page, and how far
+    /// it's moved while zoomed in.
+    @State private var zoom: CGFloat = 1
+    @State private var zoomAnchor: UnitPoint = .center
+    @State private var pan: CGSize = .zero
+    /// Zoom and pan when the current pinch or drag began.
+    @State private var pinchStart: (zoom: CGFloat, pan: CGSize)?
+    @State private var panStart: CGSize?
     /// Status bar height. Measured here: the full-screen readers below see
     /// no safe area.
     @State private var safeTop: CGFloat = 0
@@ -38,10 +50,10 @@ struct EditorView: View {
 
     private let sheetTransition: Animation = .smooth(duration: 0.4)
 
-    enum Chooser { case paper, color }
+    enum Chooser { case paper, color, fontSize }
 
     enum SheetKind: Hashable, Identifiable {
-        case attachments(AttachmentsSheet.Kind?)
+        case attachments(AttachmentsSheet.Kind)
         case font, align
         var id: Self { self }
     }
@@ -52,6 +64,9 @@ struct EditorView: View {
 
     private var isChoosingPaper: Bool { choosing == .paper }
     private var isChoosingColor: Bool { choosing == .color }
+    private var isChoosingFontSize: Bool { choosing == .fontSize }
+    /// Color and size: a strip along the bottom, a done button up top.
+    private var isChoosingInStrip: Bool { isChoosingColor || isChoosingFontSize }
     private var isChoosing: Bool { choosing != nil }
 
     /// Height from the bottom edge of the screen to the page. The footer, the
@@ -163,6 +178,11 @@ struct EditorView: View {
                         selectedAddOnId: $selectedAddOnId,
                         loadingPhotoId: loadingPhotoId,
                         onPickPhoto: pickPhoto,
+                        // Second ways into the tools: the colored frame for the
+                        // background, the paper for papers, the writing for fonts.
+                        onTapBackground: openColors,
+                        onTapPaper: openPapers,
+                        onTapText: { open(.font) },
                         // Paper at 67.5% of the screen width.
                         framePaddingFraction: 0.1625
                     )
@@ -173,6 +193,9 @@ struct EditorView: View {
                         // Shrinks with the page into its card.
                         .scaleEffect(page.letterScale)
                         .frame(width: page.rect.width, height: page.rect.height)
+                        // Pinch zoom, kept inside the page.
+                        .scaleEffect(zoom, anchor: zoomAnchor)
+                        .offset(pan)
                         .clipShape(page.shape)
                         .opacity(page.opacity)
                         // Centered on the page, and nudged up so more of the
@@ -182,9 +205,16 @@ struct EditorView: View {
                         .animation(.smooth(duration: 0.35), value: showAttachments)
                         // The whole page takes the swipe, not just the paper.
                         .contentShape(Rectangle())
-                        // Stickers and frames keep their own drags: a child's
-                        // gesture wins over this one.
-                        .gesture(swipeUpForAttachments)
+                        // Stickers and frames keep their own drags and pinches:
+                        // a child's gesture wins over these.
+                        .gesture(
+                            letterDrag(page: page.rect)
+                                .simultaneously(with: letterPinch(page: page.rect))
+                        )
+                        // The page around the letter is background too.
+                        .onTapGesture {
+                            if selectedAddOnId != nil { selectedAddOnId = nil } else { openColors() }
+                        }
                         .allowsHitTesting(!isChoosing)
                 }
                 .ignoresSafeArea()
@@ -207,8 +237,8 @@ struct EditorView: View {
                     .ignoresSafeArea()
                 }
 
-                if isChoosingColor {
-                    // Tapping out of the colors counts as done. Sits under the
+                if isChoosingInStrip {
+                    // Tapping out of the colors or size counts as done. Sits under the
                     // color row and the done button, so those still work.
                     Color.clear
                         .contentShape(Rectangle())
@@ -231,7 +261,6 @@ struct EditorView: View {
                     PaperStrip(
                         letter: letter,
                         state: $paperPanel,
-                        recentPaperIds: recentPaperIds,
                         onDismiss: finishChoosing
                     )
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -240,6 +269,9 @@ struct EditorView: View {
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .ignoresSafeArea(.container, edges: .bottom)
                         .transition(.opacity)
+                } else if isChoosingFontSize {
+                    // Nothing along the bottom: the size slider hangs under
+                    // the done button.
                 } else {
                     // Both stay put: they appear and disappear without moving.
                     // The input bar fades, so it eases out as the colors come in.
@@ -250,11 +282,10 @@ struct EditorView: View {
                 }
 
                 VStack(spacing: 0) {
-                    if isChoosingColor {
-                        chooserTopBar.transition(.opacity)
-                    } else if !isChoosingPaper {
-                        // Nothing while choosing a paper: the panel has its
-                        // own close button.
+                    // Nothing while choosing a paper: the panel has its own
+                    // close button. For color and size the tools morph in
+                    // place, so the bar stays.
+                    if !isChoosingPaper {
                         topActionBar.transition(.opacity)
                     }
                     Spacer()
@@ -263,6 +294,10 @@ struct EditorView: View {
             // Editor chrome opacity is the inverse of sheet openness — content
             // re-emerges as the user drags the sheet down toward dismissal.
             .opacity(1 - sheetProgress)
+        }
+        // Anything opening over the letter shows it whole again.
+        .onChange(of: sheet == nil && choosing == nil && !composing) { _, isIdle in
+            if !isIdle { resetZoom() }
         }
         // Dark screen behind the papers: white status bar text.
         .lightStatusBar(isChoosingPaper)
@@ -309,6 +344,11 @@ struct EditorView: View {
             }
         }
         .sheet(item: $sheet, onDismiss: {
+            if let next = nextSheet {
+                nextSheet = nil
+                sheet = next
+                return
+            }
             // A frame was just added: go straight on to choosing its photo.
             guard opensLibraryNext else { return }
             opensLibraryNext = false
@@ -318,16 +358,12 @@ struct EditorView: View {
             case .attachments(let page):
                 AttachmentsSheet(
                     letter: letter,
-                    startingAt: page,
+                    page: page,
                     onPickFrame: addPhotoFrame,
                     onClose: { sheet = nil }
                 )
-                // Opened by a swipe there's no pill to zoom out of, so it
-                // rises from the bottom like a plain sheet.
-                .if(page != nil) {
-                    $0.navigationTransition(.zoom(sourceID: kind, in: attachmentsNamespace))
-                }
-            case .font:     FontPicker(letter: letter).presentationDetents([.medium, .large])
+                .navigationTransition(.zoom(sourceID: kind, in: attachmentsNamespace))
+            case .font:     FontPicker(letter: letter)
             case .align:    AlignmentSheet(letter: letter).presentationDetents([.height(AlignmentSheet.height)])
             }
         }
@@ -350,16 +386,82 @@ struct EditorView: View {
 
     /// An upward swipe on the page opens the attachments on their cards. It
     /// counts once the finger has moved, or is flung, mostly upward.
-    private var swipeUpForAttachments: some Gesture {
+    /// One finger on the letter: moves it while zoomed in.
+    private func letterDrag(page: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 20)
-            .onEnded { value in
-                guard sheet == nil, !composing, !isRecordingVoice else { return }
-                let rise = -value.translation.height
-                let flung = -value.predictedEndTranslation.height
-                guard rise > abs(value.translation.width), rise > 60 || flung > 160 else { return }
-                selectedAddOnId = nil
-                sheet = .attachments(nil)
+            .onChanged { value in
+                guard zoom > 1, pinchStart == nil else { return }
+                let start = panStart ?? pan
+                panStart = start
+                pan = clampedPan(
+                    CGSize(width: start.width + value.translation.width, height: start.height + value.translation.height),
+                    zoom: zoom,
+                    in: page.size
+                )
             }
+            .onEnded { _ in panStart = nil }
+    }
+
+    private static let maxZoom: CGFloat = 4
+
+    /// Two fingers on the letter: zoom in and out, about where the pinch
+    /// started. Past the limits it resists, then settles back on release.
+    private func letterPinch(page: CGRect) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                guard sheet == nil, choosing == nil, !composing else { return }
+                if pinchStart == nil {
+                    if zoom == 1 {
+                        zoomAnchor = UnitPoint(
+                            x: min(max((value.startLocation.x - page.minX) / page.width, 0), 1),
+                            y: min(max((value.startLocation.y - page.minY) / page.height, 0), 1)
+                        )
+                    }
+                    pinchStart = (zoom, pan)
+                }
+                let raw = (pinchStart?.zoom ?? 1) * value.magnification
+                if raw < 1 {
+                    zoom = 1 - (1 - raw) * 0.35
+                } else if raw > Self.maxZoom {
+                    zoom = Self.maxZoom + (raw - Self.maxZoom) * 0.2
+                } else {
+                    zoom = raw
+                }
+                pan = clampedPan(pinchStart?.pan ?? pan, zoom: zoom, in: page.size)
+            }
+            .onEnded { _ in
+                guard pinchStart != nil else { return }
+                pinchStart = nil
+                withAnimation(.spring(duration: 0.35, bounce: 0.15)) {
+                    if zoom < 1.05 {
+                        zoom = 1
+                        pan = .zero
+                    } else {
+                        zoom = min(zoom, Self.maxZoom)
+                        pan = clampedPan(pan, zoom: zoom, in: page.size)
+                    }
+                }
+            }
+    }
+
+    /// Keeps the zoomed letter covering the page: no gap opens at any edge.
+    private func clampedPan(_ proposed: CGSize, zoom z: CGFloat, in size: CGSize) -> CGSize {
+        guard z > 1 else { return .zero }
+        let minX = -(z - 1) * size.width * (1 - zoomAnchor.x), maxX = (z - 1) * size.width * zoomAnchor.x
+        let minY = -(z - 1) * size.height * (1 - zoomAnchor.y), maxY = (z - 1) * size.height * zoomAnchor.y
+        return CGSize(
+            width: min(max(proposed.width, minX), maxX),
+            height: min(max(proposed.height, minY), maxY)
+        )
+    }
+
+    /// Back to the whole letter.
+    private func resetZoom() {
+        guard zoom != 1 || pan != .zero else { return }
+        withAnimation(.smooth(duration: 0.35)) {
+            zoom = 1
+            pan = .zero
+        }
     }
 
     // MARK: - Photos
@@ -403,7 +505,8 @@ struct EditorView: View {
                 sheet = nil
                 onOpenMenu()
             }
-            .opacity(isMenuOpen ? 0 : 1)
+            .opacity(isMenuOpen || isChoosing ? 0 : 1)
+            .allowsHitTesting(!isChoosing)
 
             Spacer()
 
@@ -413,72 +516,76 @@ struct EditorView: View {
         .padding(.top, 8)
     }
 
-    /// Done button while choosing a color.
-    private var chooserTopBar: some View {
-        HStack(alignment: .top) {
-            Spacer()
+    private func openPapers() {
+        sheet = nil
+        selectedAddOnId = nil
+        // Left where it was by the last close, so the panel could
+        // leave from there.
+        paperPanel.drag = 0
+        paperPanel.isExpanded = false
+        withAnimation(.smooth(duration: 0.35)) { choosing = .paper }
+    }
 
-            // Not a toolButton: that names itself while the tool column is open.
-            // Solid white, unlike the frosted tools, so done stands out.
-            Button { finishChoosing() } label: {
-                toolIcon("IconCheckmark2Medium", size: 24)
-                    .foregroundStyle(.black)
-                    .frame(width: 48, height: 48)
-                    .background(.white, in: Circle())
-                    // Figma's blur of 16 is a SwiftUI radius of 8.
-                    .shadow(color: Color(hex: 0x2A2A2A, alpha: 0.1), radius: 8, y: 8)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(PressableScaleStyle())
-            .accessibilityLabel("Use color")
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+    private func openSize() {
+        sheet = nil
+        selectedAddOnId = nil
+        withAnimation(morph) { choosing = .fontSize }
+    }
+
+    private func openColors() {
+        sheet = nil
+        selectedAddOnId = nil
+        withAnimation(morph) { choosing = .color }
     }
 
     private func finishChoosing() {
         Haptics.impact(.light)
-        withAnimation(.smooth(duration: 0.35)) { choosing = nil }
+        // The papers panel keeps its slower pace.
+        withAnimation(isChoosingPaper ? .smooth(duration: 0.35) : morph) { choosing = nil }
     }
+
+    /// Tools turning into the done button and size slider, and back.
+    private var morph: Animation { .smooth(duration: 0.22) }
 
     /// The letter's styling tools. The chevron shows or hides the
     /// ones used less often.
     private var toolColumn: some View {
         VStack(spacing: 4) {
-            toolButton("Papers") {
-                sheet = nil
-                selectedAddOnId = nil
-                // Left where it was by the last close, so the panel could
-                // leave from there.
-                paperPanel.drag = 0
-                paperPanel.isExpanded = false
-                withAnimation(.smooth(duration: 0.35)) { choosing = .paper }
-            } icon: {
-                currentPaper
-            }
+            topTool
+                // 12pt to the size slider below it, not the column's 4.
+                .padding(.bottom, isChoosingFontSize ? 8 : 0)
 
-            toolButton("Bg color") {
-                sheet = nil
-                selectedAddOnId = nil
-                withAnimation(.smooth(duration: 0.35)) { choosing = .color }
-            } icon: {
+            if !isChoosing {
+                toolButton("Bg color", action: openColors) {
                 Circle()
                     .fill(letter.frameColor.color)
                     .frame(width: 26, height: 26)
                     // The line sits outside the 26pt circle.
                     .padding(2)
-                    .background(.white, in: Circle())
-            }
-
-            if showAllTools {
-                Group {
-                    toolButton("Font") { sheet = .font } icon: { toolIcon("IconText1", size: 24) }
-                    toolButton("Text alignment") { sheet = .align } icon: { toolIcon("aligned-top", size: 24) }
-                    moreMenu
+                        .background(.white, in: Circle())
                 }
-                .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity))
+                .transition(toolTransition)
             }
 
+            if showAllTools && !isChoosing {
+                Group {
+                    toolButton("Font") { open(.font) } icon: { toolIcon("IconText1", size: 24) }
+                }
+                .transition(toolTransition)
+            }
+
+            // One view either way, so the button stretches into the slider.
+            if isChoosingFontSize || (showAllTools && !isChoosing) {
+                sizeTool
+                    .transition(toolTransition)
+            }
+
+            if showAllTools && !isChoosing {
+                moreMenu
+                    .transition(toolTransition)
+            }
+
+            if !isChoosing {
             Button {
                 withAnimation(.smooth(duration: 0.3)) { showAllTools.toggle() }
             } label: {
@@ -492,8 +599,93 @@ struct EditorView: View {
             }
             .buttonStyle(PressableScaleStyle())
             .accessibilityLabel(showAllTools ? "Fewer tools" : "More tools")
+            .transition(toolTransition)
+            }
         }
         .sensoryFeedback(.selection, trigger: showAllTools)
+    }
+
+    private var toolTransition: AnyTransition {
+        .scale(scale: 0.6, anchor: .top).combined(with: .opacity)
+    }
+
+    /// Papers, which turns into the white done button while choosing a color
+    /// or size. Same circle throughout: the frost fills in white.
+    private var topTool: some View {
+        let done = isChoosingInStrip
+        return Button {
+            if done { finishChoosing() } else { openPapers() }
+        } label: {
+            ZStack {
+                Circle().fill(.white).opacity(done ? 1 : 0)
+                currentPaper
+                    .opacity(done ? 0 : 1)
+                    .scaleEffect(done ? 0.5 : 1)
+                toolIcon("IconCheckmark2Medium", size: 24)
+                    .foregroundStyle(.black)
+                    .opacity(done ? 1 : 0)
+                    .scaleEffect(done ? 1 : 0.5)
+            }
+            .frame(width: 48, height: 48)
+            .contentShape(Circle())
+            .floatingButton(in: .circle)
+            // Figma's blur of 16 is a SwiftUI radius of 8.
+            .shadow(color: Color(hex: 0x2A2A2A, alpha: done ? 0.1 : 0), radius: 8, y: 8)
+        }
+        .buttonStyle(PressableScaleStyle())
+        .accessibilityLabel(done ? (isChoosingFontSize ? "Use size" : "Use color") : "Papers")
+    }
+
+    /// The size button, which stretches down into the size slider.
+    private var sizeTool: some View {
+        let isOpen = isChoosingFontSize
+        return ZStack(alignment: .top) {
+            Text("\(letter.fontSizeStep)x")
+                .font(.system(size: 15, weight: .medium))
+                .tracking(0.1)
+                .foregroundStyle(.white)
+                .contentTransition(.numericText())
+                .frame(width: 48, height: 48)
+                .opacity(isOpen ? 0 : 1)
+                .accessibilityHidden(true)
+            FontSizeSlider(letter: letter, overdrag: $sizeOverdrag, dragY: $sizeDragY)
+                .opacity(isOpen ? 1 : 0)
+                .allowsHitTesting(isOpen)
+                .accessibilityHidden(!isOpen)
+        }
+        .frame(width: 48, height: isOpen ? FontSizeSlider.height + abs(sizeOverdrag) : 48, alignment: .top)
+        .clipShape(.capsule)
+        .floatingButton(in: .capsule)
+        // The size, beside the knob, only while dragging. Outside the clip.
+        .overlay(alignment: .topLeading) {
+            if let y = sizeDragY {
+                Text("\(letter.fontSizeStep)x")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black, radius: 5)
+                    .contentTransition(.numericText())
+                    .fixedSize()
+                    // Right-aligned 10pt left of the capsule, level with the knob.
+                    .frame(width: 60, height: 32, alignment: .trailing)
+                    .offset(x: -70, y: FontSizeSlider.stretchedY(y, overdrag: sizeOverdrag) - 16)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
+        }
+        .animation(.smooth(duration: 0.15), value: sizeDragY == nil)
+        .animation(.smooth(duration: 0.15), value: letter.fontSizeStep)
+        // Pulled past an end, only that end moves: the capsule grows by the
+        // pull, and pulled up it's lifted by the same amount so its bottom stays.
+        .offset(y: min(sizeOverdrag, 0))
+        .overlay {
+            if !isOpen {
+                Button(action: openSize) {
+                    Color.clear.contentShape(.capsule)
+                }
+                .accessibilityLabel("Text size")
+                .accessibilityValue("\(letter.fontSizeStep)x")
+            }
+        }
     }
 
     private func toolButton(
@@ -502,25 +694,10 @@ struct EditorView: View {
         @ViewBuilder icon: () -> some View
     ) -> some View {
         Button(action: action) {
-            toolCircle(icon()).overlay(alignment: .trailing) { toolLabel(label) }
+            toolCircle(icon())
         }
         .buttonStyle(PressableScaleStyle())
         .accessibilityLabel(label)
-    }
-
-    /// Name to the left of a tool, only while the column is open. Meant for an
-    /// overlay, so it doesn't widen the column.
-    @ViewBuilder
-    private func toolLabel(_ text: String) -> some View {
-        if showAllTools {
-            Text(text)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .shadow(color: .black, radius: 5)
-                .fixedSize()
-                .padding(.trailing, 58)
-                .transition(.opacity)
-        }
     }
 
     private func toolCircle(_ icon: some View) -> some View {
@@ -555,14 +732,13 @@ struct EditorView: View {
 
     private var moreMenu: some View {
         Menu {
-            Button { onDuplicate() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
-            Button(role: .destructive) { confirmsDelete = true } label: { Label("Delete", systemImage: "trash") }
+            Button { onDuplicate() } label: { Label("Duplicate", image: "IconSquareDottedBehindSquare") }
+            Button(role: .destructive) { confirmsDelete = true } label: { Label("Delete", image: "IconTrashRounded") }
         } label: {
             toolCircle(toolIcon("dot-grid-1x3-horizontal", size: 20))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("More")
-        .overlay(alignment: .trailing) { toolLabel("More").accessibilityHidden(true) }
         .confirmationDialog("Delete this letter?", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("Delete Letter", role: .destructive) { onDelete() }
         }
@@ -673,6 +849,18 @@ struct EditorView: View {
         .accessibilityLabel(label)
     }
 
+    /// Opens `kind`. If another sheet is up it closes first, otherwise SwiftUI
+    /// swaps the new content into the old sheet at the old sheet's height.
+    private func open(_ kind: SheetKind) {
+        guard sheet != kind else { return }
+        if sheet == nil {
+            sheet = kind
+        } else {
+            nextSheet = kind
+            sheet = nil
+        }
+    }
+
     /// Pill tool that the attachments sheet zooms out of, open on `page`.
     private func attachmentTool(
         _ page: AttachmentsSheet.Kind,
@@ -680,7 +868,7 @@ struct EditorView: View {
     ) -> some View {
         let kind = SheetKind.attachments(page)
         return pillTool(page.title, action: {
-            sheet = kind
+            open(kind)
         }, icon: icon)
         // Room for artwork wider than its slot, which the source would cut off.
         .padding(.horizontal, 10)

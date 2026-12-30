@@ -231,6 +231,8 @@ struct SideMenu: View {
         .frame(height: 40)
         .clipShape(Capsule())
         // The menu is plain white, where untinted glass all but disappears.
+        // A blur under the glass frosts it further.
+        .background(.ultraThinMaterial, in: .capsule)
         .glassEffect(.regular.tint(.black.opacity(0.05)).interactive(), in: .capsule)
         .contentShape(Capsule())
         .onTapGesture { setSearch(true) }
@@ -328,12 +330,12 @@ struct SideMenu: View {
             Button {
                 store.duplicate(letter)
             } label: {
-                Label("Duplicate", systemImage: "plus.square.on.square")
+                Label("Duplicate", image: "IconSquareDottedBehindSquare")
             }
             Button(role: .destructive) {
                 store.delete(letter.id)
             } label: {
-                Label("Delete", systemImage: "trash")
+                Label("Delete", image: "IconTrashRounded")
             }
         } preview: {
             LetterPreview(

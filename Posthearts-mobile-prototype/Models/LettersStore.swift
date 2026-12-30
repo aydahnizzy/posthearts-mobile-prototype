@@ -30,15 +30,6 @@ final class LettersStore {
         }
     }
 
-    /// Papers on the letters, most recently edited first, each once.
-    var recentPaperIds: [String] {
-        var seen = Set<String>()
-        return letters
-            .sorted { $0.updatedAt > $1.updatedAt }
-            .map(\.paperId)
-            .filter { seen.insert($0).inserted }
-    }
-
     @discardableResult
     func create() -> Letter {
         let new = Letter()

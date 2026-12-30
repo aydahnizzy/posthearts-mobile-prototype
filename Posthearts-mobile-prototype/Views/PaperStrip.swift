@@ -30,15 +30,13 @@ struct PaperPanelState: Equatable {
     }
 }
 
-/// Panel of papers over the bottom of the screen while choosing one, with
-/// search and filters above a grid that scrolls. Drag the top of it up to
+/// Panel of papers over the bottom of the screen while choosing one, with a
+/// search field above a grid that scrolls. Drag the top of it up to
 /// expand it over the letter, or down to close it. Tapping a paper puts it on
 /// the letter straight away.
 struct PaperStrip: View {
     @Bindable var letter: Letter
     @Binding var state: PaperPanelState
-    /// Papers on the person's letters, most recently edited first.
-    var recentPaperIds: [String] = []
     /// Called when the panel is dragged down.
     var onDismiss: () -> Void = {}
 
@@ -48,18 +46,16 @@ struct PaperStrip: View {
     private static let columns = 4
     private static let rowSpacing: CGFloat = 24
     private static let thumb: CGFloat = 64
-    /// Fade at the top of the grid, under the tabs.
+    /// From the search field to the grid, as in the design: 16 under the
+    /// field, then 32 more.
+    private static let gridTop: CGFloat = 48
+    /// The grid fades out across this as it scrolls up. Ends just above the
+    /// badges over the first row, so nothing is faded at rest.
     private static let fadeHeight: CGFloat = 44
     /// Settling on a detent.
     private static let snap: Animation = .spring(duration: 0.45, bounce: 0.12)
 
-    enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", recents = "Recents", top = "Top", new = "New"
-        var id: Self { self }
-    }
-
     @State private var query = ""
-    @State private var filter: Filter = .all
     @FocusState private var isSearching: Bool
     /// The grid is scrolled all the way up.
     @State private var isGridAtTop = true
@@ -105,12 +101,8 @@ struct PaperStrip: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
-            // Search and filters. The panel is dragged from here, so the grid
-            // below can scroll.
-            VStack(spacing: 12) {
-                searchField
-                filterTabs
-            }
+            // The panel is dragged from here, so the grid below can scroll.
+            searchField
             .padding(.horizontal, 16)
             .padding(.top, 20)
             .contentShape(Rectangle())
@@ -119,7 +111,7 @@ struct PaperStrip: View {
             ScrollView {
                 grid
                     .padding(.horizontal, 16)
-                    .padding(.top, Self.fadeHeight + 4)
+                    .padding(.top, Self.gridTop)
                     .padding(.bottom, 40)
             }
             .scrollIndicators(.hidden)
@@ -132,9 +124,7 @@ struct PaperStrip: View {
             // While the panel follows a drag on the grid, the grid holds still.
             .scrollDisabled(gridDragStart != nil)
             .simultaneousGesture(gridDragGesture)
-            // Fade out under the tabs instead of cutting off, as on the emoji
-            // page. Ends just above the badges over the first row, so nothing
-            // is faded at rest.
+            // Fade out under the search field instead of cutting off.
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
@@ -148,8 +138,8 @@ struct PaperStrip: View {
         .overlay(alignment: .top) {
             Capsule()
                 .fill(.white.opacity(0.7))
-                .frame(width: 39, height: 4)
-                .padding(.top, 4)
+                .frame(width: 28, height: 4)
+                .padding(.top, 8)
                 // Touches go through to the drag area under it.
                 .allowsHitTesting(false)
         }
@@ -168,34 +158,10 @@ struct PaperStrip: View {
         SheetSearchField(query: $query, isFocused: $isSearching)
     }
 
-    private var filterTabs: some View {
-        HStack(spacing: 12) {
-            ForEach(Filter.allCases) { tab in
-                let isSelected = filter == tab
-                Button {
-                    withAnimation(.smooth(duration: 0.25)) { filter = tab }
-                } label: {
-                    Text(tab.rawValue)
-                        .font(.system(size: 13, weight: .medium))
-                        .tracking(0.1)
-                        // Selected: white with dark text.
-                        .foregroundStyle(isSelected ? Color(hex: 0x070707) : .white)
-                        .padding(.horizontal, 16)
-                        .frame(height: 28)
-                        .background(isSelected ? .white : .white.opacity(0.1), in: Capsule())
-                }
-                .buttonStyle(PressableScaleStyle())
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .sensoryFeedback(.selection, trigger: filter)
-    }
-
     @ViewBuilder
     private var grid: some View {
         if papers.isEmpty {
-            Text(filter == .recents && query.isEmpty ? "Papers you use show up here." : "No papers found.")
+            Text("No papers found.")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.Text.secondaryOnDark)
                 .frame(maxWidth: .infinity)
@@ -219,18 +185,11 @@ struct PaperStrip: View {
         }
     }
 
-    /// Papers for the chosen tab, narrowed by the search.
+    /// Every paper, narrowed by the search.
     private var papers: [Paper] {
-        let list: [Paper] = switch filter {
-        case .all: Paper.all
-        case .recents: recentPaperIds.compactMap { Paper.byId[$0] }
-        case .top: Paper.all.sorted { $0.uses > $1.uses }
-        // The catalog lists papers in the order they were added.
-        case .new: Paper.all.reversed()
-        }
         let search = query.trimmingCharacters(in: .whitespaces)
-        guard !search.isEmpty else { return list }
-        return list.filter { $0.displayName.localizedCaseInsensitiveContains(search) }
+        guard !search.isEmpty else { return Paper.all }
+        return Paper.all.filter { $0.displayName.localizedCaseInsensitiveContains(search) }
     }
 
     private var rows: [[Paper]] {

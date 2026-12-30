@@ -11,6 +11,11 @@ struct LetterPreview: View {
     /// Photo add-on whose picked photo is still loading.
     var loadingPhotoId: UUID? = nil
     var onPickPhoto: (UUID) -> Void = { _ in }
+    /// Taps on the colored frame, the paper and the writing. Each only fires
+    /// when no sticker is selected: then a tap just lets go of it.
+    var onTapBackground: () -> Void = {}
+    var onTapPaper: () -> Void = {}
+    var onTapText: () -> Void = {}
 
     /// Outer rounded-rect radius applied to the colored frame. Editors want
     /// the full 24pt look; small thumbnails should pass a smaller value (e.g.
@@ -66,7 +71,7 @@ struct LetterPreview: View {
             .clipShape(RoundedRectangle(cornerRadius: frameCornerRadius))
             .contentShape(RoundedRectangle(cornerRadius: frameCornerRadius))
             .if(interactive) { view in
-                view.onTapGesture { selectedAddOnId = nil }
+                view.onTapGesture { tap(onTapBackground) }
             }
         }
     }
@@ -85,6 +90,19 @@ struct LetterPreview: View {
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: letter.paper.cornerRadius * scale))
         .shadow(color: .black.opacity(0.18), radius: 18 * scale, x: 0, y: 6 * scale)
+        .contentShape(RoundedRectangle(cornerRadius: letter.paper.cornerRadius * scale))
+        .if(interactive) { view in
+            view.onTapGesture { tap(onTapPaper) }
+        }
+    }
+
+    /// Lets go of the selected sticker if there is one, else runs `action`.
+    private func tap(_ action: () -> Void) {
+        if selectedAddOnId != nil {
+            selectedAddOnId = nil
+        } else {
+            action()
+        }
     }
 
     @ViewBuilder
@@ -129,6 +147,7 @@ struct LetterPreview: View {
 
         ZStack(alignment: alignment) {
             Color.clear
+                .allowsHitTesting(false)
             Text(letter.content.isEmpty ? " " : letter.content)
                 .font(font.swiftUIFont(scale: scale * letter.typoScale))
                 .foregroundStyle(textColor)
@@ -137,6 +156,11 @@ struct LetterPreview: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+                // Only the lines of writing, not the paper around them.
+                .contentShape(Rectangle())
+                .if(interactive && !letter.content.isEmpty) { view in
+                    view.onTapGesture { tap(onTapText) }
+                }
         }
         .padding(EdgeInsets(
             top: p.top * scale,
@@ -145,7 +169,7 @@ struct LetterPreview: View {
             trailing: p.trailing * scale
         ))
         .frame(width: width, height: height, alignment: alignment)
-        .allowsHitTesting(false)
+        .allowsHitTesting(interactive)
     }
 }
 

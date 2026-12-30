@@ -20,36 +20,88 @@ enum AddOnCatalog {
         "water-drops", "white-heart", "withered-rose", "yellow-heart", "yellow-ish-heart",
     ]
 
-    static let stickerPacks: [(name: String, items: [String])] = [
+    /// Emojis by theme, in the order the picker shows them. Every emoji is in
+    /// exactly one category.
+    static let emojiCategories: [(name: String, items: [String])] = [
         (
-            "Base",
+            "Hearts",
             [
-                "bff", "bikini", "donut", "fun-glasses", "fun-window",
-                "good-vibes-2", "good-vibes-3", "greenhand", "heart-badge", "leaf",
-                "lollipop", "love-till-70s", "love-yourself", "love", "oj",
-                "okay", "palmtree", "pineapple", "share-your-love", "shine-like-a-diamond",
-                "shooting-star-badge", "sun-hat", "sunflower-badge",
+                "red-heart", "pink-heart-shimmer", "radiating-heart", "two-heart", "heart-letter",
+                "purple-heart", "deep-purple-heart", "blue-heart", "light-blue-heart", "glass-blue-heart",
+                "yellow-heart", "yellow-ish-heart", "brown-heart", "black-heart", "white-heart",
+                "grey-heart",
             ]
         ),
         (
-            "Women",
+            "Faces & hands",
+            ["love-eyes", "love-cat", "cover-mouth", "fere", "monkey-shy", "lip-bite", "love-hand", "fist-bump", "rock"]
+        ),
+        (
+            "Celebrate",
+            ["celebrate", "balloon", "cheers", "trophy", "rocket", "diamond-ring", "diamond", "dollar-cash"]
+        ),
+        (
+            "Nature",
             [
-                "iwd-best-woman-ever", "iwd-female", "iwd-iwd", "iwd-just-a-girl", "iwd-you-ate",
+                "rose", "flower", "red-flower", "sunflower", "withered-rose", "butterfly",
+                "beach", "moon", "shine", "shimmer", "thunderbolt", "water-drops",
+            ]
+        ),
+        ("Food", ["cake-slice", "chocolate", "plum", "pepper", "aubergine"]),
+    ]
+
+    /// Stickers by theme, in the order the picker shows them. Every sticker is
+    /// in exactly one category.
+    static let stickerCategories: [(name: String, items: [String])] = [
+        (
+            "Good vibes",
+            [
+                "love", "heart-badge", "bff", "shooting-star-badge", "okay",
+                "love-yourself", "sunflower-badge", "greenhand", "good-vibes-2", "good-vibes-3",
+                "share-your-love", "shine-like-a-diamond", "love-till-70s", "fun-glasses", "fun-window",
             ]
         ),
         (
             "Love",
             [
-                "gabriel-bathrobe", "gabriel-bride", "gabriel-burger", "gabriel-cake-2", "gabriel-cake-3",
-                "gabriel-cake-4", "gabriel-cake-slice", "gabriel-cake", "gabriel-cherries", "gabriel-chocolate",
-                "gabriel-couple-2", "gabriel-couple-3", "gabriel-couple-4", "gabriel-couple-5", "gabriel-couple-6",
-                "gabriel-couple", "gabriel-cupcake", "gabriel-cupid-heart", "gabriel-cupid", "gabriel-devil-heart",
-                "gabriel-diamond-ring-2", "gabriel-diamond-ring", "gabriel-diamond", "gabriel-earrings", "gabriel-engagement",
-                "gabriel-giftbox-2", "gabriel-giftbox", "gabriel-heart-and-key", "gabriel-heart-cherries", "gabriel-heart-fingers",
-                "gabriel-heel", "gabriel-love-2", "gabriel-love-3", "gabriel-love-4", "gabriel-love-5",
-                "gabriel-love-6", "gabriel-love-balloon", "gabriel-love-balloons", "gabriel-love-calender", "gabriel-love-cloud",
-                "gabriel-love-envelope", "gabriel-love-glasses", "gabriel-love-potion", "gabriel-newly-wed", "gabriel-purple-hearts",
-                "gabriel-red-lips", "gabriel-slipper", "gabriel-strawberry", "gabriel-sweet", "gabriel-three-hearts",
+                "gabriel-love-2", "gabriel-three-hearts", "gabriel-purple-hearts", "gabriel-cupid-heart", "gabriel-cupid",
+                "gabriel-heart-fingers", "gabriel-heart-and-key", "gabriel-devil-heart", "gabriel-red-lips", "gabriel-love-3",
+                "gabriel-love-4", "gabriel-love-5", "gabriel-love-6", "gabriel-love-balloon", "gabriel-love-balloons",
+                "gabriel-love-cloud", "gabriel-love-envelope", "gabriel-love-calender", "gabriel-love-glasses", "gabriel-love-potion",
+                "gabriel-heart-cherries", "gabriel-giftbox", "gabriel-giftbox-2", "gabriel-couple", "gabriel-couple-2",
+                "gabriel-couple-3", "gabriel-couple-4", "gabriel-couple-5", "gabriel-couple-6",
+            ]
+        ),
+        (
+            "Valentine's",
+            [
+                "valentines-be-mine", "valentines-cubes", "valentines-green-love-stamp", "valentines-happy-valentines-day",
+                "valentines-heart-sign", "valentines-i-love-you-2", "valentines-i-love-you", "valentines-locket",
+                "valentines-love-plate", "valentines-love-sign", "valentines-love-songs", "valentines-love-stamp",
+                "valentines-perfume", "valentines-red-love-stamp", "valentines-sending-you-love", "valentines-sent-with-love",
+                "valentines-teddy-bears", "valentines-together-forever", "valentines-tulip-envelope", "valentines-twin-hearts",
+                "valentines-two-wine-bottles", "valentines-wine-bottle", "valentines-xoxo",
+            ]
+        ),
+        (
+            "Wedding",
+            [
+                "gabriel-bride", "gabriel-engagement", "gabriel-diamond-ring", "gabriel-diamond-ring-2", "gabriel-earrings",
+                "gabriel-newly-wed", "gabriel-diamond", "gabriel-heel", "gabriel-bathrobe", "gabriel-slipper",
+            ]
+        ),
+        (
+            "Food & treats",
+            [
+                "gabriel-cake", "gabriel-cake-2", "gabriel-cake-3", "gabriel-cake-4", "gabriel-cake-slice",
+                "gabriel-cupcake", "gabriel-burger", "gabriel-chocolate", "gabriel-sweet", "gabriel-cherries",
+                "gabriel-strawberry", "donut", "lollipop", "oj", "pineapple",
+            ]
+        ),
+        (
+            "Summer",
+            [
+                "bikini", "palmtree", "leaf", "sun-hat",
             ]
         ),
         (
@@ -62,18 +114,13 @@ enum AddOnCatalog {
             ]
         ),
         (
-            "Valentines",
+            "Women's Day",
             [
-                "valentines-be-mine", "valentines-cubes", "valentines-green-love-stamp", "valentines-happy-valentines-day",
-                "valentines-heart-sign", "valentines-i-love-you-2", "valentines-i-love-you", "valentines-locket",
-                "valentines-love-plate", "valentines-love-sign", "valentines-love-songs", "valentines-love-stamp",
-                "valentines-perfume", "valentines-red-love-stamp", "valentines-sending-you-love", "valentines-sent-with-love",
-                "valentines-teddy-bears", "valentines-together-forever", "valentines-tulip-envelope", "valentines-twin-hearts",
-                "valentines-two-wine-bottles", "valentines-wine-bottle", "valentines-xoxo",
+                "iwd-best-woman-ever", "iwd-female", "iwd-iwd", "iwd-just-a-girl", "iwd-you-ate",
             ]
         ),
         (
-            "Alphabet",
+            "Letters",
             [
                 "alphabet-a", "alphabet-b", "alphabet-c", "alphabet-d", "alphabet-e",
                 "alphabet-f", "alphabet-g", "alphabet-h", "alphabet-i", "alphabet-j",
@@ -85,11 +132,11 @@ enum AddOnCatalog {
         ),
     ]
 
-    /// Flat list of every sticker name across all packs.
-    static let stickers: [String] = stickerPacks.flatMap(\.items)
+    /// Flat list of every sticker name, category by category.
+    static let stickers: [String] = stickerCategories.flatMap(\.items)
 
     /// Names with a word starting with each word of `query`. Matches on the
-    /// sticker itself come before matches on its pack's name.
+    /// sticker itself come before matches on its category's name.
     static func search(_ query: String, in names: [String]) -> [String] {
         let terms = words(query)
         guard !terms.isEmpty else { return names }
@@ -110,7 +157,7 @@ enum AddOnCatalog {
     }
 
     private static let packs: [String: String] = Dictionary(
-        stickerPacks.flatMap { pack in pack.items.map { ($0, pack.name) } },
+        (stickerCategories + emojiCategories).flatMap { category in category.items.map { ($0, category.name) } },
         uniquingKeysWith: { first, _ in first }
     )
 
